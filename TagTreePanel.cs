@@ -19,6 +19,7 @@ namespace KeePassTagTree
         private sealed class TagNodeData
         {
             public List<string> Filter; // null у узла NO TAG
+            public string Path;         // путь тэга этого узла
             public bool Loaded;
         }
 
@@ -81,7 +82,15 @@ namespace KeePassTagTree
             m_underline = new Font(m_tree.Font, FontStyle.Underline);
 
             // Порядок важен для Dock: добавленный последним оказывается выше.
+            LinkLabel about = new LinkLabel();
+            about.Text = "О плагине";
+            about.Dock = DockStyle.Bottom;
+            about.AutoSize = true;
+            about.Padding = new Padding(0, 3, 0, 3);
+            about.LinkClicked += delegate { AboutForm.Open(); };
+
             Controls.Add(m_tree);
+            Controls.Add(about);
             Controls.Add(m_filterBox);
             Controls.Add(label);
 
@@ -168,7 +177,7 @@ namespace KeePassTagTree
             m_tree.Nodes.Clear();
             if(m_db != null)
             {
-                Fill(m_tree.Nodes, CurrentFilter());
+                Fill(m_tree.Nodes, CurrentFilter(), null);
                 if(m_tree.Nodes.Count == 0) m_tree.Nodes.Add("(ничего не найдено)");
                 else
                 {
@@ -187,7 +196,8 @@ namespace KeePassTagTree
         private static string Key(TagNodeData data)
         {
             // Перевод строки не может быть тэгом, с путями тэгов не пересечётся.
-            return (data.Filter != null) ? string.Join(",", data.Filter.ToArray()) : "\n";
+            return (data.Filter != null) ?
+                string.Join(",", data.Filter.ToArray()) + "\n" + data.Path : "\n";
         }
 
         private static void SaveExpanded(TreeNodeCollection nodes, HashSet<string> expanded)
@@ -214,24 +224,15 @@ namespace KeePassTagTree
             }
         }
 
-        private void Fill(TreeNodeCollection nodes, List<string> filter)
+        private void Fill(TreeNodeCollection nodes, List<string> filter, string path)
         {
-            TagView view = TagIndex.Build(m_entries, filter);
+            TagView view = TagIndex.Build(m_entries, filter, path);
 
-            foreach(KeyValuePair<string, int> pair in view.Tags)
-            {
-                TagNodeData data = new TagNodeData();
-                data.Filter = new List<string>(filter);
-                data.Filter.Add(pair.Key);
-
-                TreeNode node = new TreeNode("# " + pair.Key + " (" + pair.Value + ")");
-                node.Tag = data;
-                node.Nodes.Add(new TreeNode()); // заглушка, чтобы появился "+"
-                nodes.Add(node);
-            }
+            AddTagNodes(nodes, "/ ", view.SubTags, filter);
+            AddTagNodes(nodes, "# ", view.Tags, filter);
 
             // Только в корне без фильтра: записи без тэгов уходят в свою папку.
-            bool root = (filter.Count == 0);
+            bool root = (path == null && filter.Count == 0);
             if(root)
             {
                 int untagged = TagIndex.Untagged(m_entries).Count;
@@ -246,10 +247,27 @@ namespace KeePassTagTree
 
             foreach(PwEntry pe in view.Entries)
             {
-                if(root && pe.Tags.Count == 0) continue;
+                if(root && !TagIndex.HasTags(pe)) continue;
 
                 TreeNode node = EntryNode(pe);
                 if(TagIndex.IsExactMatch(pe, filter)) node.NodeFont = m_underline;
+                nodes.Add(node);
+            }
+        }
+
+        private static void AddTagNodes(TreeNodeCollection nodes, string prefix,
+            SortedDictionary<string, TagChild> children, List<string> filter)
+        {
+            foreach(KeyValuePair<string, TagChild> pair in children)
+            {
+                TagNodeData data = new TagNodeData();
+                data.Path = pair.Value.Path;
+                data.Filter = new List<string>(filter);
+                if(!data.Filter.Contains(data.Path)) data.Filter.Add(data.Path);
+
+                TreeNode node = new TreeNode(prefix + pair.Key + " (" + pair.Value.Count + ")");
+                node.Tag = data;
+                node.Nodes.Add(new TreeNode()); // заглушка, чтобы появился "+"
                 nodes.Add(node);
             }
         }
@@ -272,7 +290,7 @@ namespace KeePassTagTree
             if(data == null || data.Loaded) return;
 
             e.Node.Nodes.Clear();
-            if(data.Filter != null) Fill(e.Node.Nodes, data.Filter);
+            if(data.Filter != null) Fill(e.Node.Nodes, data.Filter, data.Path);
             else
             {
                 foreach(PwEntry pe in TagIndex.Untagged(m_entries))
@@ -341,7 +359,7 @@ namespace KeePassTagTree
             PwGroup results = new PwGroup(true, true, name, PwIcon.EMailSearch);
             results.IsVirtual = true;
             List<PwEntry> found = (filter == null) ?
-                TagIndex.Untagged(m_entries) : TagIndex.Build(m_entries, filter).Entries;
+                TagIndex.Untagged(m_entries) : TagIndex.Build(m_entries, filter, null).Entries;
             foreach(PwEntry pe in found)
                 results.AddEntry(pe, false);
 

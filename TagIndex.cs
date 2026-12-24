@@ -5,14 +5,25 @@ using KeePassLib;
 
 namespace KeePassTagTree
 {
+    // Тэг "a/b" это путь: b вложен в a. Правила описаны в AGENTS.md.
+    internal sealed class TagChild
+    {
+        public string Path; // путь, который узел добавляет к фильтру
+        public int Count;   // сколько записей будет внутри узла
+    }
+
     /// <summary>Результат фильтрации: содержимое одного уровня дерева.</summary>
     internal sealed class TagView
     {
-        // Тэг -> сколько найденных записей его содержат. Тэги фильтра сюда не входят.
-        public readonly SortedDictionary<string, int> Tags =
-            new SortedDictionary<string, int>(StringComparer.CurrentCultureIgnoreCase);
+        // Подтэги раскрытого узла ("/ имя").
+        public readonly SortedDictionary<string, TagChild> SubTags =
+            new SortedDictionary<string, TagChild>(StringComparer.CurrentCultureIgnoreCase);
 
-        // Записи, содержащие все тэги фильтра.
+        // Тэги верхнего уровня ("# имя").
+        public readonly SortedDictionary<string, TagChild> Tags =
+            new SortedDictionary<string, TagChild>(StringComparer.CurrentCultureIgnoreCase);
+
+        // Записи, подходящие под все элементы фильтра.
         public readonly List<PwEntry> Entries = new List<PwEntry>();
     }
 
@@ -28,10 +39,62 @@ namespace KeePassTagTree
 
             foreach(string part in (text ?? string.Empty).Split(',', ';'))
             {
-                string tag = part.Trim();
-                if(tag.Length > 0 && seen.Add(tag)) result.Add(tag);
+                string path = string.Join("/", Segments(part));
+                if(path.Length > 0 && seen.Add(path)) result.Add(path);
             }
             return result;
+        }
+
+        private static string[] Segments(string tag)
+        {
+            List<string> result = new List<string>();
+            foreach(string part in tag.Split('/'))
+            {
+                string segment = part.Trim();
+                if(segment.Length > 0) result.Add(segment);
+            }
+            return result.ToArray();
+        }
+
+        private static List<string[]> Paths(IEnumerable<string> tags)
+        {
+            List<string[]> result = new List<string[]>();
+            foreach(string tag in tags)
+            {
+                string[] path = Segments(tag);
+                if(path.Length > 0) result.Add(path);
+            }
+            return result;
+        }
+
+        // Позиция needle внутри path (подряд идущие части) не раньше from, иначе -1.
+        private static int IndexOf(string[] path, string[] needle, int from)
+        {
+            for(int i = from; i + needle.Length <= path.Length; ++i)
+            {
+                int j = 0;
+                while(j < needle.Length && TagComparer.Equals(path[i + j], needle[j])) ++j;
+                if(j == needle.Length) return i;
+            }
+            return -1;
+        }
+
+        private static bool AnyContains(List<string[]> paths, string[] needle)
+        {
+            foreach(string[] path in paths)
+            {
+                if(IndexOf(path, needle, 0) >= 0) return true;
+            }
+            return false;
+        }
+
+        private static bool ContainsAny(string[] path, List<string[]> needles)
+        {
+            foreach(string[] needle in needles)
+            {
+                if(IndexOf(path, needle, 0) >= 0) return true;
+            }
+            return false;
         }
 
         /// <summary>Все записи базы, кроме лежащих в корзине.</summary>
@@ -51,40 +114,112 @@ namespace KeePassTagTree
             return result;
         }
 
-        public static TagView Build(List<PwEntry> entries, List<string> filter)
+        /// <param name="node">Путь раскрытого узла, null для корня дерева.</param>
+        public static TagView Build(List<PwEntry> entries, List<string> filter, string node)
         {
             TagView view = new TagView();
-            HashSet<string> wanted = new HashSet<string>(filter, TagComparer);
+            List<string[]> wanted = Paths(filter);
+            List<List<string[]>> matched = new List<List<string[]>>();
 
             foreach(PwEntry pe in entries)
             {
-                HashSet<string> own = new HashSet<string>(pe.Tags, TagComparer);
-                if(!wanted.IsSubsetOf(own)) continue;
+                List<string[]> paths = Paths(pe.Tags);
+                if(!wanted.TrueForAll(delegate(string[] f) { return AnyContains(paths, f); }))
+                    continue;
 
                 view.Entries.Add(pe);
+                matched.Add(paths);
+            }
 
-                foreach(string tag in own)
+            string[] parent = (node != null) ? Segments(node) : null;
+            // Тэги фильтра, под которыми есть подтэги: в корне они всё равно видны.
+            HashSet<string> withSubTags = new HashSet<string>(TagComparer);
+
+            foreach(List<string[]> paths in matched)
+            {
+                foreach(string[] path in paths)
                 {
-                    if(wanted.Contains(tag)) continue;
+                    if(path.Length > 1) withSubTags.Add(path[0]);
 
-                    int count;
-                    view.Tags.TryGetValue(tag, out count);
-                    view.Tags[tag] = count + 1;
+                    // Внутри узла тэг, уже попавший под фильтр, не даёт "# тэг".
+                    if(parent == null || !ContainsAny(path, wanted))
+                        Add(view.Tags, path[0], path[0]);
+
+                    if(parent == null) continue;
+
+                    for(int i = IndexOf(path, parent, 0); i >= 0;
+                        i = IndexOf(path, parent, i + 1))
+                    {
+                        int next = i + parent.Length;
+                        if(next < path.Length)
+                            Add(view.SubTags, path[next], node + "/" + path[next]);
+                    }
                 }
             }
+
+            if(parent == null)
+            {
+                foreach(string tag in filter)
+                {
+                    if(!withSubTags.Contains(tag)) view.Tags.Remove(tag);
+                }
+            }
+
+            Count(view.Tags, matched);
+            Count(view.SubTags, matched);
             return view;
+        }
+
+        private static void Add(SortedDictionary<string, TagChild> children,
+            string name, string path)
+        {
+            if(children.ContainsKey(name)) return;
+
+            TagChild child = new TagChild();
+            child.Path = path;
+            children.Add(name, child);
+        }
+
+        private static void Count(SortedDictionary<string, TagChild> children,
+            List<List<string[]>> matched)
+        {
+            foreach(TagChild child in children.Values)
+            {
+                string[] needle = Segments(child.Path);
+                foreach(List<string[]> paths in matched)
+                {
+                    if(AnyContains(paths, needle)) ++child.Count;
+                }
+            }
         }
 
         public static List<PwEntry> Untagged(List<PwEntry> entries)
         {
-            return entries.FindAll(delegate(PwEntry pe) { return pe.Tags.Count == 0; });
+            return entries.FindAll(delegate(PwEntry pe) { return !HasTags(pe); });
         }
 
-        /// <summary>Набор тэгов записи в точности равен фильтру.</summary>
+        public static bool HasTags(PwEntry pe)
+        {
+            return Paths(pe.Tags).Count > 0;
+        }
+
+        /// <summary>У записи нет частей тэгов сверх названных в фильтре.
+        /// Вызывать только для записей, уже прошедших фильтр.</summary>
         public static bool IsExactMatch(PwEntry pe, List<string> filter)
         {
             if(filter.Count == 0) return false;
-            return new HashSet<string>(pe.Tags, TagComparer).SetEquals(filter);
+
+            HashSet<string> named = new HashSet<string>(TagComparer);
+            foreach(string[] path in Paths(filter)) named.UnionWith(path);
+
+            foreach(string[] path in Paths(pe.Tags))
+            {
+                foreach(string segment in path)
+                {
+                    if(!named.Contains(segment)) return false;
+                }
+            }
+            return true;
         }
 
         public static string Title(PwEntry pe)
