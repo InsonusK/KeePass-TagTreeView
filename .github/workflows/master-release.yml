@@ -1,0 +1,21 @@
+name: master-release
+
+# Слияние PR в master это push в master.
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+# По одному, чтобы не получить два одинаковых номера.
+concurrency:
+  group: master-release
+
+jobs:
+  release:
+    uses: ./.github/workflows/_build.yml
+    with:
+      ref: ${{ github.sha }}
+      channel: master
+      publish: true

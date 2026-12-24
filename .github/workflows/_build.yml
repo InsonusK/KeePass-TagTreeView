@@ -1,0 +1,104 @@
+# Общая часть: вызывается остальными workflow, сама не запускается.
+name: _build
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Коммит для сборки
+        type: string
+        required: true
+      channel:
+        description: develop или master, определяет номер и тип релиза
+        type: string
+        required: true
+      publish:
+        description: Создавать ли релиз
+        type: boolean
+        default: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PROJECT: KeePassTagTree
+      KEEPASS_VERSION: '2.62.0'
+      KEEPASS_EXE: C:\Program Files\KeePass Password Safe 2\KeePass.exe
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Version
+        id: version
+        env:
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          $numbers = @(git ls-remote --tags --refs origin |
+            ForEach-Object { if ($_ -match 'refs/tags/v(\d+)$') { [int]$Matches[1] } })
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read tags' }
+          $last = 0
+          if ($numbers.Count -gt 0) { $last = ($numbers | Measure-Object -Maximum).Maximum }
+
+          if ($env:CHANNEL -eq 'master') {
+            $number = $last + 1
+            $tag = "v$number"
+          } else {
+            $number = $last
+            $tag = "v$number-$((Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss'))"
+          }
+
+          $file = "$env:PROJECT/Properties/AssemblyInfo.cs"
+          $text = Get-Content $file -Raw -Encoding UTF8
+          $text = $text -replace '(Assembly(File)?Version)\("[^"]*"\)', "`$1(`"$number.0.0.0`")"
+          $text += "`n[assembly: AssemblyInformationalVersion(`"$tag`")]`n"
+          Set-Content $file $text -Encoding UTF8
+
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $tag"
+
+      - name: Install KeePass
+        run: choco install keepass.install --version=$env:KEEPASS_VERSION -y --no-progress
+
+      # Чистая копия для PLGX: без bin/obj, которые появятся после компиляции.
+      - name: Copy sources
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\plgx" | Out-Null
+          Copy-Item $env:PROJECT "$env:RUNNER_TEMP\plgx\$env:PROJECT" -Recurse
+
+      - uses: microsoft/setup-msbuild@v3
+
+      # PLGX только упаковывает исходники, поэтому ошибки ловим здесь.
+      # LangVersion=5: компилятор PLGX не понимает более новый синтаксис.
+      - name: Compile
+        run: >-
+          msbuild "$env:PROJECT\$env:PROJECT.csproj" /p:Configuration=Release
+          /p:LangVersion=5 /p:TargetFrameworkVersion=v4.8
+          "/p:KeePassPath=$env:KEEPASS_EXE"
+
+      - name: Pack PLGX
+        timeout-minutes: 5
+        run: |
+          $source = "$env:RUNNER_TEMP\plgx\$env:PROJECT"
+          Start-Process $env:KEEPASS_EXE -ArgumentList '--plgx-create', "`"$source`"" -Wait
+          if (-not (Test-Path "$source.plgx")) { throw 'PLGX was not created' }
+          Copy-Item "$source.plgx" .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PROJECT }}-${{ steps.version.outputs.tag }}
+          path: ${{ env.PROJECT }}.plgx
+
+      - name: Release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ inputs.ref }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          $options = @('--target', $env:SHA, '--title', $env:TAG, '--generate-notes')
+          if ($env:CHANNEL -eq 'develop') { $options += '--prerelease' }
+          gh release create $env:TAG "$env:PROJECT.plgx" @options
