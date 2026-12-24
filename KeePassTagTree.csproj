@@ -22,6 +22,7 @@
     </Reference>
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="AboutForm.cs" />
     <Compile Include="KeePassTagTreeExt.cs" />
     <Compile Include="TagIndex.cs" />
     <Compile Include="TagTreePanel.cs" />

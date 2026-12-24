@@ -46,12 +46,19 @@ namespace KeePassTagTree
         {
             if(t != PluginMenuType.Main) return null;
 
-            ToolStripMenuItem item = new ToolStripMenuItem("Дерево тэгов");
-            item.Click += delegate
+            ToolStripMenuItem show = new ToolStripMenuItem("Показать");
+            show.Click += delegate
             {
                 m_tabs.SelectedTab = m_tagsPage;
                 m_panel.FocusFilter();
             };
+
+            ToolStripMenuItem about = new ToolStripMenuItem("О плагине...");
+            about.Click += delegate { AboutForm.Open(); };
+
+            ToolStripMenuItem item = new ToolStripMenuItem("Дерево тэгов");
+            item.DropDownItems.Add(show);
+            item.DropDownItems.Add(about);
             return item;
         }
 
