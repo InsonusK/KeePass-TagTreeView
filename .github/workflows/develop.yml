@@ -1,0 +1,17 @@
+name: develop
+
+on:
+  pull_request:
+    branches: [develop]
+
+permissions:
+  contents: write
+
+jobs:
+  prerelease:
+    uses: ./.github/workflows/_build.yml
+    with:
+      ref: ${{ github.event.pull_request.head.sha }}
+      channel: develop
+      # У PR из форка токен только на чтение.
+      publish: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
