@@ -31,6 +31,22 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
+      # Исходники могут лежать в корне репозитория или в подпапке.
+      - name: Locate sources
+        run: |
+          $found = @(Get-ChildItem -Recurse -File -Filter "$env:PROJECT.csproj")
+          if ($found.Count -ne 1) {
+            git ls-files
+            throw "Expected one $env:PROJECT.csproj, found $($found.Count)"
+          }
+          $dir = $found[0].DirectoryName
+          if (-not (Test-Path "$dir/Properties/AssemblyInfo.cs")) {
+            git ls-files
+            throw "Properties/AssemblyInfo.cs is not committed next to the csproj"
+          }
+          "PROJECT_DIR=$dir" >> $env:GITHUB_ENV
+          Write-Host "Sources: $dir"
+
       - name: Version
         id: version
         env:
@@ -50,7 +66,7 @@ jobs:
             $tag = "v$number-$((Get-Date).ToUniversalTime().ToString('yyyyMMddHHmmss'))"
           }
 
-          $file = "$env:PROJECT/Properties/AssemblyInfo.cs"
+          $file = "$env:PROJECT_DIR/Properties/AssemblyInfo.cs"
           $text = Get-Content $file -Raw -Encoding UTF8
           $text = $text -replace '(Assembly(File)?Version)\("[^"]*"\)', "`$1(`"$number.0.0.0`")"
           $text += "`n[assembly: AssemblyInformationalVersion(`"$tag`")]`n"
@@ -65,8 +81,10 @@ jobs:
       # Чистая копия для PLGX: без bin/obj, которые появятся после компиляции.
       - name: Copy sources
         run: |
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\plgx" | Out-Null
-          Copy-Item $env:PROJECT "$env:RUNNER_TEMP\plgx\$env:PROJECT" -Recurse
+          $target = "$env:RUNNER_TEMP\plgx\$env:PROJECT"
+          New-Item -ItemType Directory -Force "$target\Properties" | Out-Null
+          Copy-Item "$env:PROJECT_DIR\*.cs", "$env:PROJECT_DIR\*.csproj" $target
+          Copy-Item "$env:PROJECT_DIR\Properties\*.cs" "$target\Properties"
 
       - uses: microsoft/setup-msbuild@v3
 
@@ -74,7 +92,7 @@ jobs:
       # LangVersion=5: компилятор PLGX не понимает более новый синтаксис.
       - name: Compile
         run: >-
-          msbuild "$env:PROJECT\$env:PROJECT.csproj" /p:Configuration=Release
+          msbuild "$env:PROJECT_DIR\$env:PROJECT.csproj" /p:Configuration=Release
           /p:LangVersion=5 /p:TargetFrameworkVersion=v4.8
           "/p:KeePassPath=$env:KEEPASS_EXE"
 
