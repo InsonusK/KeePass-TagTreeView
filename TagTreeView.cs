@@ -53,7 +53,7 @@ namespace KeePassTagTree
             int left = node.Bounds.Left;
             foreach(Part part in data.Parts)
             {
-                int width = TextRenderer.MeasureText(TextOf(node, part),
+                int width = TextRenderer.MeasureText(TextOf(node, data, part),
                     FontOf(data, part), Size.Empty, Flags).Width;
                 if(x >= left && x < left + width) return part.Action;
                 left += width;
@@ -82,7 +82,7 @@ namespace KeePassTagTree
             int left = e.Bounds.Left;
             foreach(Part part in data.Parts)
             {
-                string text = TextOf(e.Node, part);
+                string text = TextOf(e.Node, data, part);
                 Font font = FontOf(data, part);
                 int width = TextRenderer.MeasureText(text, font, Size.Empty, Flags).Width;
                 Rectangle bounds = new Rectangle(left, e.Bounds.Top, width, e.Bounds.Height);
@@ -125,10 +125,15 @@ namespace KeePassTagTree
             return Font;
         }
 
-        private static string TextOf(TreeNode node, Part part)
+        private static string TextOf(TreeNode node, NodeData data, Part part)
         {
             if(part.Action != PartAction.Toggle) return part.Text;
-            return node.IsExpanded ? "\u25BC " : "\u25B6 ";
+
+            bool open = node.IsExpanded;
+            // Значок показывает уровень: тэг, запись или папка полей внутри записи.
+            if(data.Kind == NodeKind.Entry) return open ? "\u25BD " : "\u25B7 "; // ▽ ▷
+            if(data.Kind == NodeKind.Folder) return open ? "\u2228 " : "> ";      // ∨ >
+            return open ? "\u25BC " : "\u25B6 ";                                  // ▼ ▶
         }
     }
 }

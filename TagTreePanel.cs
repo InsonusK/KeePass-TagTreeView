@@ -271,7 +271,7 @@ namespace KeePassTagTree
             return node;
         }
 
-        // ▶ Название - имя - 🔑 - срок действия
+        // ▷ Название - имя - 🔑 - срок действия
         private static void AddEntryNode(TreeNodeCollection nodes, string parentKey,
             PwEntry pe, bool exact)
         {
