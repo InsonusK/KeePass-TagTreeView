@@ -1,0 +1,134 @@
+using System;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace KeePassTagTree
+{
+    /// <summary>Дерево, строки которого состоят из отдельно нажимаемых частей.</summary>
+    internal sealed class TagTreeView : TreeView
+    {
+        private const int WmLeftButtonDoubleClick = 0x0203;
+
+        private const TextFormatFlags Flags = TextFormatFlags.NoPadding |
+            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
+            TextFormatFlags.VerticalCenter;
+
+        private Font m_underline;
+        private Font m_symbols;
+
+        public TagTreeView()
+        {
+            DrawMode = TreeViewDrawMode.OwnerDrawText;
+            HideSelection = false;
+            // Вместо штатных "+" рисуется свой треугольник.
+            ShowPlusMinus = false;
+            ShowLines = false;
+            ShowRootLines = false;
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            CreateFonts();
+            ItemHeight = Math.Max(ItemHeight,
+                TextRenderer.MeasureText("\uD83D\uDD11", m_symbols).Height + 2);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if(disposing && m_underline != null)
+            {
+                m_underline.Dispose();
+                m_symbols.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        public PartAction ActionAt(TreeNode node, int x)
+        {
+            NodeData data = node.Tag as NodeData;
+            if(data == null) return PartAction.None;
+
+            CreateFonts();
+            int left = node.Bounds.Left;
+            foreach(Part part in data.Parts)
+            {
+                int width = TextRenderer.MeasureText(TextOf(node, part),
+                    FontOf(data, part), Size.Empty, Flags).Width;
+                if(x >= left && x < left + width) return part.Action;
+                left += width;
+            }
+            return PartAction.None;
+        }
+
+        protected override void OnDrawNode(DrawTreeNodeEventArgs e)
+        {
+            NodeData data = e.Node.Tag as NodeData;
+            if(data == null) { e.DrawDefault = true; return; }
+            if(e.Bounds.Height == 0 || !e.Node.IsVisible) return;
+
+            CreateFonts();
+            bool selected = ((e.State & TreeNodeStates.Selected) != 0);
+            Color back = selected ? SystemColors.Highlight : BackColor;
+            Color fore = selected ? SystemColors.HighlightText : ForeColor;
+
+            Rectangle row = new Rectangle(e.Bounds.Left, e.Bounds.Top,
+                Math.Max(0, ClientSize.Width - e.Bounds.Left), e.Bounds.Height);
+            using(Brush brush = new SolidBrush(BackColor))
+                e.Graphics.FillRectangle(brush, row);
+            using(Brush brush = new SolidBrush(back))
+                e.Graphics.FillRectangle(brush, e.Bounds);
+
+            int left = e.Bounds.Left;
+            foreach(Part part in data.Parts)
+            {
+                string text = TextOf(e.Node, part);
+                Font font = FontOf(data, part);
+                int width = TextRenderer.MeasureText(text, font, Size.Empty, Flags).Width;
+                Rectangle bounds = new Rectangle(left, e.Bounds.Top, width, e.Bounds.Height);
+
+                // Часть за пределами выделения остаётся на обычном фоне.
+                bool inside = (bounds.Right <= e.Bounds.Right);
+                TextRenderer.DrawText(e.Graphics, text, font, bounds,
+                    inside ? fore : ForeColor, Flags);
+                left += width;
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            // Двойной щелчок не должен сворачивать узел сам по себе.
+            if(m.Msg == WmLeftButtonDoubleClick) { m.Result = IntPtr.Zero; return; }
+            base.WndProc(ref m);
+        }
+
+        // Delete в дереве тэгов не должен удалять выделенное в главном окне.
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if((keyData & Keys.KeyCode) == Keys.Delete) return false;
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void CreateFonts()
+        {
+            if(m_underline != null) return;
+
+            m_underline = new Font(Font, FontStyle.Underline);
+            m_symbols = new Font("Segoe UI Symbol", Font.SizeInPoints);
+        }
+
+        private Font FontOf(NodeData data, Part part)
+        {
+            if(part.Action == PartAction.CopyPassword ||
+                part.Action == PartAction.Toggle) return m_symbols;
+            if(part.Action == PartAction.Main && data.Underline) return m_underline;
+            return Font;
+        }
+
+        private static string TextOf(TreeNode node, Part part)
+        {
+            if(part.Action != PartAction.Toggle) return part.Text;
+            return node.IsExpanded ? "\u25BC " : "\u25B6 ";
+        }
+    }
+}
