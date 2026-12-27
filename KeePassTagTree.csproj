@@ -25,6 +25,8 @@
     <Compile Include="AboutForm.cs" />
     <Compile Include="KeePassTagTreeExt.cs" />
     <Compile Include="TagIndex.cs" />
+    <Compile Include="TagTreeView.cs" />
+    <Compile Include="TreeNodes.cs" />
     <Compile Include="TagTreePanel.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
