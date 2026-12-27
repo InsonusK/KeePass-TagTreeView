@@ -2,6 +2,8 @@ using System;
 using System.Drawing;
 using System.Windows.Forms;
 
+using KeePass.Forms;
+
 namespace KeePassTagTree
 {
     /// <summary>Дерево, строки которого состоят из отдельно нажимаемых частей.</summary>
@@ -16,8 +18,15 @@ namespace KeePassTagTree
         private Font m_underline;
         private Font m_symbols;
 
-        public TagTreeView()
+        private const int IconGap = 4;
+
+        // KeePass пересоздаёт ClientIcons при изменении своих значков,
+        // поэтому хранится окно, а не сам список.
+        private readonly MainForm m_main;
+
+        public TagTreeView(MainForm main)
         {
+            m_main = main;
             DrawMode = TreeViewDrawMode.OwnerDrawText;
             HideSelection = false;
             // Вместо штатных "+" рисуется свой треугольник.
@@ -32,6 +41,7 @@ namespace KeePassTagTree
             CreateFonts();
             ItemHeight = Math.Max(ItemHeight,
                 TextRenderer.MeasureText("\uD83D\uDD11", m_symbols).Height + 2);
+            ItemHeight = Math.Max(ItemHeight, m_main.ClientIcons.ImageSize.Height + 2);
         }
 
         protected override void Dispose(bool disposing)
@@ -53,8 +63,7 @@ namespace KeePassTagTree
             int left = node.Bounds.Left;
             foreach(Part part in data.Parts)
             {
-                int width = TextRenderer.MeasureText(TextOf(node, data, part),
-                    FontOf(data, part), Size.Empty, Flags).Width;
+                int width = WidthOf(node, data, part);
                 if(x >= left && x < left + width) return part.Action;
                 left += width;
             }
@@ -82,9 +91,16 @@ namespace KeePassTagTree
             int left = e.Bounds.Left;
             foreach(Part part in data.Parts)
             {
+                int width = WidthOf(e.Node, data, part);
+                if(part.Icon >= 0)
+                {
+                    DrawIcon(e.Graphics, part.Icon, left, e.Bounds);
+                    left += width;
+                    continue;
+                }
+
                 string text = TextOf(e.Node, data, part);
                 Font font = FontOf(data, part);
-                int width = TextRenderer.MeasureText(text, font, Size.Empty, Flags).Width;
                 Rectangle bounds = new Rectangle(left, e.Bounds.Top, width, e.Bounds.Height);
 
                 // Часть за пределами выделения остаётся на обычном фоне.
@@ -107,6 +123,24 @@ namespace KeePassTagTree
         {
             if((keyData & Keys.KeyCode) == Keys.Delete) return false;
             return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private int WidthOf(TreeNode node, NodeData data, Part part)
+        {
+            if(part.Icon >= 0) return m_main.ClientIcons.ImageSize.Width + IconGap;
+
+            return TextRenderer.MeasureText(TextOf(node, data, part),
+                FontOf(data, part), Size.Empty, Flags).Width;
+        }
+
+        private void DrawIcon(Graphics graphics, int index, int left, Rectangle row)
+        {
+            ImageList icons = m_main.ClientIcons;
+            if(index >= icons.Images.Count) return;
+
+            Size size = icons.ImageSize;
+            icons.Draw(graphics, left, row.Top + (row.Height - size.Height) / 2,
+                size.Width, size.Height, index);
         }
 
         private void CreateFonts()

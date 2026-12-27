@@ -20,11 +20,17 @@ namespace KeePassTagTree
     {
         public readonly string Text;
         public readonly PartAction Action;
+        public readonly int Icon = -1; // номер в ClientIcons, -1 для текста
 
         public Part(string text, PartAction action)
         {
             Text = text;
             Action = action;
+        }
+
+        public Part(int icon, PartAction action) : this(string.Empty, action)
+        {
+            Icon = icon;
         }
     }
 

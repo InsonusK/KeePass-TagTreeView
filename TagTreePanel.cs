@@ -41,7 +41,7 @@ namespace KeePassTagTree
 
         private readonly IPluginHost m_host;
         private readonly FilterBox m_filterBox = new FilterBox();
-        private readonly TagTreeView m_tree = new TagTreeView();
+        private readonly TagTreeView m_tree;
         private readonly Timer m_delay = new Timer();
 
         private PwDatabase m_db;
@@ -52,6 +52,7 @@ namespace KeePassTagTree
         public TagTreePanel(IPluginHost host)
         {
             m_host = host;
+            m_tree = new TagTreeView(host.MainWindow);
 
             Label label = new Label();
             label.Text = "Фильтр (через запятую):";
@@ -127,6 +128,7 @@ namespace KeePassTagTree
                 sb.Append(pe.Strings.ReadSafe(PwDefs.UserNameField)).Append('\n');
                 sb.Append(string.Join(",", pe.Tags.ToArray())).Append('\n');
                 sb.Append(Expiry(pe)).Append('\n');
+                sb.Append(IconIndex(db, pe)).Append('\n');
                 sb.Append(string.Join("\n", FieldNames(pe).ToArray())).Append('\n');
                 sb.Append(string.Join("\n", AttachmentNames(pe).ToArray())).Append('\n');
             }
@@ -263,7 +265,8 @@ namespace KeePassTagTree
         {
             // Text нужен дереву только для ширины строки; запас на треугольник и значки.
             StringBuilder text = new StringBuilder();
-            foreach(Part part in data.Parts) text.Append(part.Text);
+            foreach(Part part in data.Parts)
+                text.Append((part.Icon >= 0) ? "      " : part.Text);
 
             TreeNode node = new TreeNode(text + "      ");
             node.Tag = data;
@@ -271,8 +274,8 @@ namespace KeePassTagTree
             return node;
         }
 
-        // ▷ Название - имя - 🔑 - срок действия
-        private static void AddEntryNode(TreeNodeCollection nodes, string parentKey,
+        // ▷ значок Название - имя - 🔑 - срок действия
+        private void AddEntryNode(TreeNodeCollection nodes, string parentKey,
             PwEntry pe, bool exact)
         {
             NodeData data = new NodeData();
@@ -282,6 +285,7 @@ namespace KeePassTagTree
             data.Underline = exact;
 
             data.Parts.Add(new Part(string.Empty, PartAction.Toggle));
+            data.Parts.Add(new Part(IconIndex(m_db, pe), PartAction.Main));
             data.Parts.Add(new Part(TagIndex.Title(pe), PartAction.Main));
 
             string user = pe.Strings.ReadSafe(PwDefs.UserNameField);
@@ -302,6 +306,15 @@ namespace KeePassTagTree
             }
 
             AddNode(nodes, data).Nodes.Add(new TreeNode());
+        }
+
+        // Тот же выбор, что в списке записей KeePass.
+        private static int IconIndex(PwDatabase db, PwEntry pe)
+        {
+            if(pe.Expires && pe.ExpiryTime <= DateTime.UtcNow) return (int)PwIcon.Expired;
+            if(pe.CustomIconUuid.IsZero) return (int)pe.IconId;
+
+            return (int)PwIcon.Count + db.GetCustomIconIndex(pe.CustomIconUuid);
         }
 
         private static string Expiry(PwEntry pe)
