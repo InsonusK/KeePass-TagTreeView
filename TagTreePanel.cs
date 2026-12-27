@@ -312,7 +312,7 @@ namespace KeePassTagTree
         private static int IconIndex(PwDatabase db, PwEntry pe)
         {
             if(pe.Expires && pe.ExpiryTime <= DateTime.UtcNow) return (int)PwIcon.Expired;
-            if(pe.CustomIconUuid.IsZero) return (int)pe.IconId;
+            if(pe.CustomIconUuid.Equals(PwUuid.Zero)) return (int)pe.IconId;
 
             return (int)PwIcon.Count + db.GetCustomIconIndex(pe.CustomIconUuid);
         }
